@@ -1,3 +1,4 @@
 add_fsm_state_simple(RobogamiController_Initial)
+add_fsm_state_simple(RobogamiWorkspaceSweep)
 
 add_fsm_data_directory(data)

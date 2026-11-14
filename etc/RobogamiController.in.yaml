@@ -17,9 +17,12 @@ StatesFiles:
 # If true, state factory will be more verbose
 VerboseStateFactory: false
 
-# Name of the main robot
+# Name of the main robot. Its module must be set in the GLOBAL mc_rtc.yaml (a controller config can only rename
+# it): MainRobot: {module: robogami_big}
 MainRobot:
   name: robogami_1
+# Warn if the main robot module is not this one (empty: no check)
+expectedModule: robogami_big
 
 # Additional robots to load
 robots:
@@ -29,9 +32,30 @@ robots:
 # General constraints, always on
 constraints:
 - type: contact
-- type: kinematics
-  damper: [0.1, 0.01, 0.5]
 - type: compoundJoint
+
+# Dynamics constraint (set up in RobogamiController.cpp, replaces a kinematics constraint): joint position, velocity
+# and torque limits.
+# - Motor torques (motors) are limited to stallTorqueFraction of the URDF effort, which is the motor stall torque;
+#   servos overheat when held near stall, so use a continuous-duty fraction.
+# - Passive joints are not actuated: the load goes through the closed leg chains. The description's contact surfaces
+#   are single points that can only push, so rigidSurfaces are replaced at start by surfaces that transmit a full
+#   wrench (three points on a circle of rigidSurfaceRadius around the origin, each with two opposite friction cones).
+#   Only here,
+#   not in the description: the extra contact points make the QP several times slower.
+# - passiveTorqueLimit (Nm): torque allowed on the passive joints, 0 = not actuated (needs Tasks with the
+#   self-contact fix; with the released Tasks a small allowance, e.g. 0.01, was needed, but the results are wrong).
+# - The torque split is not unique (the QP has no torque objective): the constraint guarantees that a split within
+#   the limits exists; the logged torques (torque_*, torqueStallRatio_*) are one such split.
+dynamics:
+  enabled: true
+  motors: [l1, l2, l3]
+  stallTorqueFraction: 0.5 # 50% of stall torque
+  passiveTorqueLimit: 0.0 # Nm
+  rigidSurfaces: [Base, Top, Leg2, Leg3, TopLeg2, TopLeg3]
+  rigidSurfaceRadius: 0.01 # m (shortest lever arm: radius / 2)
+  damper: [0.1, 0.01, 0.5]
+  velocityPercent: 0.5
 
 # Distance constraint
 distanceConstraints:
@@ -76,11 +100,25 @@ states:
         l2: [1.0]
         l3: [1.0]
 
+  # Workspace analysis: motors through a grid over their range; the reached end-effector pose (base frame) for every
+  # grid point goes to the log and to outputFile
+  WorkspaceSweep:
+    base: RobogamiWorkspaceSweep
+    frame: endEffector
+    grid: 5 # points per motor -> 125 targets
+    margin: 0.02 # rad, kept away from the motor limits (the kinematics constraint stops 0.01 rad short)
+    tolerance: 0.02 # rad, target counted as reached
+    timeout: 3.0 # s per target
+    stiffness: 10.0
+    weight: 10.0
+    outputFile: /tmp/robogami_workspace.csv # not overwritten: later sweeps get _2, _3, ...
+
 # Transitions map
 transitions:
 - [RobogamiController_Initial, OK, DefaultPosture, Strict]
 - [DefaultPosture, OK, StretchOut, Strict]
-- [StretchOut, OK, DefaultPosture, Strict]
+- [StretchOut, OK, WorkspaceSweep, Strict]
+- [WorkspaceSweep, OK, DefaultPosture, Auto]
 
 # Initial state
 init: RobogamiController_Initial
